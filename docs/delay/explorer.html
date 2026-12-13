@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rule explorer · PAS</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f6f5f0;color:#182c32;font:15px/1.5 system-ui,sans-serif;margin:0}
+main{max-width:1160px;margin:auto;padding:36px 4%}
+header,.bar,.stats,.controls{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px}
+header{border-bottom:1px solid #bac8c6;padding-bottom:12px}
+small,header,b{font:600 12px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:1px}
+h1{font:normal clamp(32px,5vw,54px)/1.1 Georgia;margin:24px 0 8px;letter-spacing:-1.4px}
+p{color:#475e63;margin:8px 0 22px;max-width:80ch}
+select,button{background:white;border:1px solid #aabbb8;color:inherit;font:inherit;border-radius:5px;padding:6px 10px;cursor:pointer}
+input{accent-color:#00786e;width:min(35vw,320px);vertical-align:middle}
+label{display:flex;align-items:center;gap:9px}
+.controls{padding:16px 0;border-block:1px solid #cbd4cf}
+.stats{margin:20px 0}
+strong{display:block;font:500 23px/1.4 system-ui;font-variant-numeric:tabular-nums}
+.plots{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+canvas{width:100%;image-rendering:pixelated;display:block;margin-top:10px;border:1px solid #bbc9c6}
+section{margin-top:24px}
+#bits{display:grid;grid-template-columns:repeat(8,1fr);gap:5px;margin-top:10px}
+.bit{background:white;display:grid;text-align:center;border-top:4px solid #00786e;padding:8px 0}
+.missing{border-color:#d96633}
+#map{display:grid;grid-template-columns:repeat(32,1fr);gap:3px;margin:12px 0}
+#map button{padding:0;font:11px/2.2 monospace;border:0;border-radius:2px}
+button[aria-pressed=true]{outline:2px solid #10252a;outline-offset:1px}
+@media(max-width:760px){.plots{grid-template-columns:1fr}#map{grid-template-columns:repeat(16,1fr)}.bit{font-size:12px}header,small{font-size:10px}}
+</style>
+<main>
+<header><span>PAS / Cellular automata</span><span id="meta"></span></header>
+<h1>Can a corrected rule recover?</h1>
+<p>Choose a learned rule and change when the missing answers arrive. The forecast keeps its current state. Orange cells show where it disagrees with the reference.</p>
+<div class="controls">
+<label>Rule <select id="rule"></select></label>
+<label>Initial state <select id="sample"></select></label>
+<label>Delay <input type="range" id="delay" min="0" value="1"><output id="steps"></output></label>
+</div>
+<div class="stats" id="stats" aria-live="polite"></div>
+<div class="plots">
+<div><b>01 &nbsp; Reference</b><canvas id="truth"></canvas></div>
+<div><b>02 &nbsp; Forecast</b><canvas id="pred"></canvas></div>
+<div><b>03 &nbsp; Errors</b><canvas id="error"></canvas></div>
+</div>
+<p id="caption"></p>
+<section>
+<b>Local transitions &nbsp; / &nbsp; learned → true</b>
+<div id="bits"></div>
+<p>Green marks observed training inputs. Their labels are available immediately. Orange marks missing inputs. At maximum delay the model receives no additional labels during the forecast.</p>
+</section>
+<section>
+<div class="bar"><b>Browse the atlas</b><span>Neural accuracy across test states · lighter means lower</span></div>
+<div id="map"></div>
+</section>
+</main>
+<script>
+"use strict";
+const data={"steps": 64, "periodic": true, "initial": [[1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0], [0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1, 0, 0, 1, 1], [0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 0], [0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0], [0, 0, 1, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0], [0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 1, 1, 0], [1, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1, 1, 1], [0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 0, 1, 0, 1], [1, 1, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0, 0, 1], [1, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0], [1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0], [0, 1, 1, 1, 0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0], [1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 1], [0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1], [0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1]], "rules": {"0": [0, 23, 1.0], "1": [1, 223, 1.0], "2": [10, 23, 0.873046875], "3": [3, 223, 1.0], "4": [4, 23, 1.0], "5": [5, 255, 1.0], "6": [6, 95, 1.0], "7": [7, 255, 1.0], "8": [0, 23, 0.998016357421875], "9": [9, 255, 1.0], "10": [10, 23, 1.0], "11": [11, 223, 1.0], "12": [4, 23, 0.873046875], "13": [13, 255, 1.0], "14": [142, 95, 0.95416259765625], "15": [15, 255, 1.0], "16": [16, 23, 1.0], "17": [17, 223, 1.0], "18": [18, 55, 1.0], "19": [19, 255, 1.0], "20": [20, 95, 1.0], "21": [21, 255, 1.0], "22": [22, 255, 1.0], "23": [87, 151, 0.53564453125], "24": [16, 23, 0.8682403564453125], "25": [25, 255, 1.0], "26": [18, 55, 0.563201904296875], "27": [27, 255, 1.0], "28": [28, 127, 1.0], "29": [29, 255, 1.0], "30": [30, 255, 1.0], "31": [87, 151, 0.5466461181640625], "32": [0, 23, 0.9975738525390624], "33": [1, 223, 0.7872314453125], "34": [10, 23, 0.751953125], "35": [3, 223, 0.7637786865234375], "36": [4, 23, 0.87890625], "37": [37, 255, 1.0], "38": [6, 95, 0.7763214111328125], "39": [39, 255, 1.0], "40": [0, 23, 0.992706298828125], "41": [41, 255, 1.0], "42": [10, 23, 0.87890625], "43": [11, 223, 0.670654296875], "44": [4, 23, 0.8318939208984375], "45": [45, 255, 1.0], "46": [142, 95, 0.5317535400390625], "47": [47, 255, 1.0], "48": [16, 23, 0.87890625], "49": [17, 223, 0.7570953369140625], "50": [242, 55, 0.5114593505859375], "51": [51, 255, 1.0], "52": [20, 95, 0.7835693359375], "53": [53, 255, 1.0], "54": [54, 255, 1.0], "55": [87, 151, 0.5279693603515625], "56": [16, 23, 0.737518310546875], "57": [57, 255, 1.0], "58": [242, 55, 0.54852294921875], "59": [59, 255, 1.0], "60": [60, 255, 1.0], "61": [61, 255, 1.0], "62": [62, 255, 1.0], "63": [87, 151, 0.5367431640625], "64": [0, 23, 0.998016357421875], "65": [65, 255, 1.0], "66": [10, 23, 0.7432098388671875], "67": [67, 255, 1.0], "68": [4, 23, 0.873046875], "69": [69, 255, 1.0], "70": [70, 127, 1.0], "71": [71, 255, 1.0], "72": [0, 23, 0.897979736328125], "73": [73, 255, 1.0], "74": [10, 23, 0.771514892578125], "75": [75, 255, 1.0], "76": [4, 23, 0.74609375], "77": [77, 255, 1.0], "78": [78, 255, 1.0], "79": [79, 255, 1.0], "80": [16, 23, 0.873046875], "81": [81, 223, 1.0], "82": [18, 55, 0.5619659423828125], "83": [83, 255, 1.0], "84": [212, 95, 0.9507293701171876], "85": [85, 255, 1.0], "86": [86, 255, 1.0], "87": [87, 151, 1.0], "88": [16, 23, 0.735198974609375], "89": [89, 255, 1.0], "90": [18, 55, 0.634185791015625], "91": [91, 255, 1.0], "92": [92, 255, 1.0], "93": [93, 255, 1.0], "94": [94, 255, 1.0], "95": [87, 151, 0.53955078125], "96": [0, 23, 0.9926605224609376], "97": [97, 255, 1.0], "98": [10, 23, 0.70111083984375], "99": [99, 255, 1.0], "100": [4, 23, 0.827178955078125], "101": [101, 255, 1.0], "102": [102, 255, 1.0], "103": [103, 255, 1.0], "104": [0, 23, 0.9268951416015624], "105": [105, 255, 1.0], "106": [10, 23, 0.549713134765625], "107": [107, 255, 1.0], "108": [4, 23, 0.72503662109375], "109": [109, 255, 1.0], "110": [110, 255, 1.0], "111": [111, 255, 1.0], "112": [16, 23, 0.751953125], "113": [81, 223, 0.7048187255859375], "114": [242, 55, 0.7273712158203125], "115": [115, 255, 1.0], "116": [212, 95, 0.5426483154296875], "117": [117, 255, 1.0], "118": [118, 255, 1.0], "119": [87, 151, 0.82098388671875], "120": [16, 23, 0.53472900390625], "121": [121, 255, 1.0], "122": [242, 55, 0.50958251953125], "123": [123, 255, 1.0], "124": [124, 255, 1.0], "125": [125, 255, 1.0], "126": [126, 255, 1.0], "127": [87, 151, 0.543365478515625], "128": [0, 23, 0.996490478515625], "129": [161, 223, 0.5240325927734375], "130": [10, 23, 0.8149871826171875], "131": [131, 255, 1.0], "132": [4, 23, 0.94873046875], "133": [133, 255, 1.0], "134": [6, 95, 0.8279266357421875], "135": [135, 255, 1.0], "136": [0, 23, 0.990081787109375], "137": [137, 255, 1.0], "138": [10, 23, 0.833984375], "139": [171, 223, 0.823150634765625], "140": [4, 23, 0.867706298828125], "141": [141, 255, 1.0], "142": [142, 95, 1.0], "143": [143, 255, 1.0], "144": [16, 23, 0.942962646484375], "145": [145, 255, 1.0], "146": [18, 55, 0.650390625], "147": [147, 255, 1.0], "148": [20, 95, 0.83343505859375], "149": [213, 255, 0.512481689453125], "150": [150, 255, 1.0], "151": [255, 151, 0.6479339599609375], "152": [16, 23, 0.8414764404296875], "153": [153, 255, 1.0], "154": [18, 55, 0.488128662109375], "155": [155, 255, 1.0], "156": [28, 127, 0.925506591796875], "157": [221, 255, 0.74560546875], "158": [158, 255, 1.0], "159": [255, 151, 0.7593841552734375], "160": [0, 23, 0.989959716796875], "161": [161, 223, 1.0], "162": [10, 23, 0.643310546875], "163": [163, 255, 1.0], "164": [4, 23, 0.8679351806640625], "165": [165, 255, 1.0], "166": [6, 95, 0.5822296142578125], "167": [167, 255, 1.0], "168": [0, 23, 0.966064453125], "169": [169, 255, 1.0], "170": [10, 23, 0.712890625], "171": [171, 223, 1.0], "172": [4, 23, 0.84600830078125], "173": [175, 255, 0.765777587890625], "174": [142, 95, 0.5905914306640625], "175": [175, 255, 1.0], "176": [16, 23, 0.770263671875], "177": [177, 255, 1.0], "178": [242, 55, 0.5149688720703125], "179": [179, 255, 1.0], "180": [20, 95, 0.5842132568359375], "181": [245, 255, 0.685302734375], "182": [182, 255, 1.0], "183": [255, 151, 0.738555908203125], "184": [16, 23, 0.5115966796875], "185": [187, 255, 0.746734619140625], "186": [242, 55, 0.5830078125], "187": [187, 255, 1.0], "188": [188, 255, 1.0], "189": [255, 255, 0.8086700439453125], "190": [190, 255, 1.0], "191": [255, 151, 0.873046875], "192": [0, 23, 0.990081787109375], "193": [193, 255, 1.0], "194": [10, 23, 0.7202606201171875], "195": [195, 255, 1.0], "196": [4, 23, 0.867706298828125], "197": [197, 255, 1.0], "198": [70, 127, 0.9070281982421876], "199": [199, 255, 1.0], "200": [0, 23, 0.580078125], "201": [201, 255, 1.0], "202": [10, 23, 0.3428497314453125], "203": [203, 255, 1.0], "204": [4, 23, 0.580078125], "205": [205, 255, 1.0], "206": [238, 223, 0.76129150390625], "207": [207, 255, 1.0], "208": [16, 23, 0.70703125], "209": [241, 223, 0.82122802734375], "210": [18, 55, 0.49383544921875], "211": [211, 255, 1.0], "212": [212, 95, 1.0], "213": [213, 255, 1.0], "214": [214, 255, 1.0], "215": [255, 151, 0.7595062255859375], "216": [16, 23, 0.2490997314453125], "217": [217, 255, 1.0], "218": [18, 55, 0.3183441162109375], "219": [219, 255, 1.0], "220": [252, 223, 0.76129150390625], "221": [221, 255, 1.0], "222": [254, 223, 0.838714599609375], "223": [255, 151, 0.87890625], "224": [0, 23, 0.966064453125], "225": [225, 255, 1.0], "226": [10, 23, 0.504669189453125], "227": [227, 255, 1.0], "228": [4, 23, 0.8434906005859375], "229": [229, 255, 1.0], "230": [230, 255, 1.0], "231": [231, 255, 1.0], "232": [0, 23, 0.45989990234375], "233": [233, 255, 1.0], "234": [10, 23, 0.270721435546875], "235": [235, 255, 1.0], "236": [4, 23, 0.458984375], "237": [237, 255, 1.0], "238": [238, 223, 1.0], "239": [239, 255, 1.0], "240": [16, 23, 0.5859375], "241": [241, 223, 1.0], "242": [242, 55, 1.0], "243": [243, 255, 1.0], "244": [212, 95, 0.6062164306640625], "245": [245, 255, 1.0], "246": [246, 255, 1.0], "247": [255, 151, 0.873046875], "248": [16, 23, 0.143768310546875], "249": [249, 255, 1.0], "250": [242, 55, 0.692626953125], "251": [251, 255, 1.0], "252": [252, 223, 1.0], "253": [253, 255, 1.0], "254": [254, 223, 1.0], "255": [255, 151, 1.0]}};
+const byId=id=>document.getElementById(id);
+const rule=byId("rule"),sample=byId("sample"),delay=byId("delay");
+function advance(state,r,periodic){
+  const n=state.length;
+  return state.map((v,i)=>{
+    const l=i?state[i-1]:periodic?state[n-1]:0;
+    const h=i<n-1?state[i+1]:periodic?state[0]:0;
+    return (r>>(4*l+2*v+h))&1;
+  });
+}
+function forecast(initial,ref,learned,mask,wait,count,periodic){
+  const exact=[initial],predicted=[initial],errors=[initial.map(()=>0)];
+  const base=(ref&mask)|(learned&~mask);
+  for(let t=0;t<count;t++){
+    exact.push(advance(exact[t],ref,periodic));
+    predicted.push(advance(predicted[t],t<wait?base:ref,periodic));
+    errors.push(exact[t+1].map((v,i)=>v^predicted[t+1][i]));
+  }
+  return {exact,predicted,errors};
+}
+function draw(id,grid,color){
+  const canvas=byId(id);
+  canvas.width=grid[0].length;
+  canvas.height=grid.length;
+  const ctx=canvas.getContext("2d");
+  ctx.fillStyle="#fff";
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle=color;
+  grid.forEach((row,y)=>row.forEach((bit,x)=>{if(bit)ctx.fillRect(x,y,1,1)}));
+}
+function update(){
+  const ref=+rule.value,wait=+delay.value;
+  const [learned,mask]=data.rules[ref];
+  const initial=data.initial[+sample.value];
+  const {exact,predicted,errors}=forecast(initial,ref,learned,mask,wait,data.steps,data.periodic);
+  const percent=n=>(100*n).toFixed(1)+"%";
+  const sum=row=>row.reduce((a,b)=>a+b,0);
+  const accuracy=1-sum(errors.map(sum))/(initial.length*data.steps);
+  const first=errors.findIndex(row=>sum(row)>0);
+  byId("steps").textContent=wait+" steps";
+  byId("bits").replaceChildren();
+  let queries=0;
+  for(let i=7;i>=0;i--){
+    const seen=(mask>>i)&1;
+    if(!seen)queries++;
+    const tile=document.createElement("div");
+    tile.className=seen?"bit":"bit missing";
+    tile.innerHTML="<small>"+i.toString(2).padStart(3,"0")+"</small>"+((learned>>i)&1)+" → "+((ref>>i)&1);
+    byId("bits").append(tile);
+  }
+  const stats=[["Learned rule",learned],["New labels",wait===data.steps?0:queries],
+    ["Correct cells",percent(accuracy)],["First error",first<0?"None":first],
+    ["Final accuracy",percent(1-sum(errors.at(-1))/initial.length)]];
+  byId("stats").innerHTML=stats.map(([k,v])=>"<div><small>"+k+"</small><strong>"+v+"</strong></div>").join("");
+  draw("truth",exact,"#18383d");
+  draw("pred",predicted,"#026c63");
+  draw("error",errors,"#dc5829");
+  byId("caption").textContent="Time runs downward from the shared initial state. "+
+    (wait===data.steps?"Only training labels are available.":"The first update with the complete rule is step "+(wait+1)+".");
+  for(const button of byId("map").children)button.setAttribute("aria-pressed",+button.value===ref);
+}
+for(const [id,[,,accuracy]] of Object.entries(data.rules)){
+  rule.add(new Option(id,id));
+  const b=document.createElement("button");
+  b.value=b.textContent=id;
+  b.style.background="hsl(174 48% "+(93-65*accuracy**3)+"%)";
+  b.style.color=accuracy>.87?"white":"#112d31";
+  b.title="Rule "+id+" · "+(accuracy*100).toFixed(2)+"%";
+  b.onclick=()=>{rule.value=id;update();window.scrollTo(0,0)};
+  byId("map").append(b);
+}
+data.initial.forEach((_,i)=>sample.add(new Option(i+1,i)));
+if(data.rules[90])rule.value="90";
+delay.max=data.steps;
+byId("meta").textContent=data.initial[0].length+" cells / "+data.steps+" steps / "+(data.periodic?"periodic":"fixed");
+for(const control of [rule,sample,delay])control.oninput=update;
+update();
+</script>
+</html>

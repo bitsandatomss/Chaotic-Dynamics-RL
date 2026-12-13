@@ -1,0 +1,33 @@
+{
+  "data": {
+    "length": 64,
+    "train_ics": 1,
+    "val_ics": 1,
+    "test_ics": 16,
+    "train_steps": 8,
+    "test_steps": 64,
+    "p_train": 0.1,
+    "p_test": 0.5,
+    "kind_train": "mixture",
+    "kind_test": "bernoulli",
+    "seed": 0,
+    "boundary": "periodic"
+  },
+  "train": {
+    "epochs": 300,
+    "batch_size": 512,
+    "lr": 0.003,
+    "weight_decay": 0.0001,
+    "hidden": 32,
+    "activation": "relu",
+    "input_noise": 0.0,
+    "label_noise": 0.0,
+    "seed": 0,
+    "device": "cpu",
+    "verbose": false
+  },
+  "cell_tol": 0.05,
+  "compute_dynamics": true,
+  "keep_models": false,
+  "protocol": 3
+}

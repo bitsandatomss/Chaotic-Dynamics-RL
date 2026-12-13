@@ -1,0 +1,23 @@
+{
+  "protocol": 1,
+  "data": {
+    "length": 64,
+    "train_ics": 1,
+    "val_ics": 4,
+    "test_ics": 16,
+    "train_steps": 8,
+    "test_steps": 64,
+    "p_train": 0.1,
+    "p_test": 0.5,
+    "kind_train": "mixture",
+    "kind_test": "bernoulli",
+    "seed": 0,
+    "boundary": "periodic"
+  },
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "hypothesis_cell_updates_per_seed": 16777216
+}

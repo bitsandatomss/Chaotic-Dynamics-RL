@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rule explorer · PAS</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f6f5f0;color:#182c32;font:15px/1.5 system-ui,sans-serif;margin:0}
+main{max-width:1160px;margin:auto;padding:36px 4%}
+header,.bar,.stats,.controls{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px}
+header{border-bottom:1px solid #bac8c6;padding-bottom:12px}
+small,header,b{font:600 12px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:1px}
+h1{font:normal clamp(32px,5vw,54px)/1.1 Georgia;margin:24px 0 8px;letter-spacing:-1.4px}
+p{color:#475e63;margin:8px 0 22px;max-width:80ch}
+select,button{background:white;border:1px solid #aabbb8;color:inherit;font:inherit;border-radius:5px;padding:6px 10px;cursor:pointer}
+input{accent-color:#00786e;width:min(35vw,320px);vertical-align:middle}
+label{display:flex;align-items:center;gap:9px}
+.controls{padding:16px 0;border-block:1px solid #cbd4cf}
+.stats{margin:20px 0}
+strong{display:block;font:500 23px/1.4 system-ui;font-variant-numeric:tabular-nums}
+.plots{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+canvas{width:100%;image-rendering:pixelated;display:block;margin-top:10px;border:1px solid #bbc9c6}
+section{margin-top:24px}
+#bits{display:grid;grid-template-columns:repeat(8,1fr);gap:5px;margin-top:10px}
+.bit{background:white;display:grid;text-align:center;border-top:4px solid #00786e;padding:8px 0}
+.missing{border-color:#d96633}
+#map{display:grid;grid-template-columns:repeat(32,1fr);gap:3px;margin:12px 0}
+#map button{padding:0;font:11px/2.2 monospace;border:0;border-radius:2px}
+button[aria-pressed=true]{outline:2px solid #10252a;outline-offset:1px}
+@media(max-width:760px){.plots{grid-template-columns:1fr}#map{grid-template-columns:repeat(16,1fr)}.bit{font-size:12px}header,small{font-size:10px}}
+</style>
+<main>
+<header><span>PAS / Cellular automata</span><span id="meta"></span></header>
+<h1>Can a corrected rule recover?</h1>
+<p>Choose a learned rule and change when the missing answers arrive. The forecast keeps its current state. Orange cells show where it disagrees with the reference.</p>
+<div class="controls">
+<label>Rule <select id="rule"></select></label>
+<label>Initial state <select id="sample"></select></label>
+<label>Delay <input type="range" id="delay" min="0" value="1"><output id="steps"></output></label>
+</div>
+<div class="stats" id="stats" aria-live="polite"></div>
+<div class="plots">
+<div><b>01 &nbsp; Reference</b><canvas id="truth"></canvas></div>
+<div><b>02 &nbsp; Forecast</b><canvas id="pred"></canvas></div>
+<div><b>03 &nbsp; Errors</b><canvas id="error"></canvas></div>
+</div>
+<p id="caption"></p>
+<section>
+<b>Local transitions &nbsp; / &nbsp; learned → true</b>
+<div id="bits"></div>
+<p>Green marks observed training inputs. Their labels are available immediately. Orange marks missing inputs. At maximum delay the model receives no additional labels during the forecast.</p>
+</section>
+<section>
+<div class="bar"><b>Browse the atlas</b><span>Neural accuracy across test states · lighter means lower</span></div>
+<div id="map"></div>
+</section>
+</main>
+<script>
+"use strict";
+const data=__ATLAS_JSON__;
+const byId=id=>document.getElementById(id);
+const rule=byId("rule"),sample=byId("sample"),delay=byId("delay");
+function advance(state,r,periodic){
+  const n=state.length;
+  return state.map((v,i)=>{
+    const l=i?state[i-1]:periodic?state[n-1]:0;
+    const h=i<n-1?state[i+1]:periodic?state[0]:0;
+    return (r>>(4*l+2*v+h))&1;
+  });
+}
+function forecast(initial,ref,learned,mask,wait,count,periodic){
+  const exact=[initial],predicted=[initial],errors=[initial.map(()=>0)];
+  const base=(ref&mask)|(learned&~mask);
+  for(let t=0;t<count;t++){
+    exact.push(advance(exact[t],ref,periodic));
+    predicted.push(advance(predicted[t],t<wait?base:ref,periodic));
+    errors.push(exact[t+1].map((v,i)=>v^predicted[t+1][i]));
+  }
+  return {exact,predicted,errors};
+}
+function draw(id,grid,color){
+  const canvas=byId(id);
+  canvas.width=grid[0].length;
+  canvas.height=grid.length;
+  const ctx=canvas.getContext("2d");
+  ctx.fillStyle="#fff";
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle=color;
+  grid.forEach((row,y)=>row.forEach((bit,x)=>{if(bit)ctx.fillRect(x,y,1,1)}));
+}
+function update(){
+  const ref=+rule.value,wait=+delay.value;
+  const [learned,mask]=data.rules[ref];
+  const initial=data.initial[+sample.value];
+  const {exact,predicted,errors}=forecast(initial,ref,learned,mask,wait,data.steps,data.periodic);
+  const percent=n=>(100*n).toFixed(1)+"%";
+  const sum=row=>row.reduce((a,b)=>a+b,0);
+  const accuracy=1-sum(errors.map(sum))/(initial.length*data.steps);
+  const first=errors.findIndex(row=>sum(row)>0);
+  byId("steps").textContent=wait+" steps";
+  byId("bits").replaceChildren();
+  let queries=0;
+  for(let i=7;i>=0;i--){
+    const seen=(mask>>i)&1;
+    if(!seen)queries++;
+    const tile=document.createElement("div");
+    tile.className=seen?"bit":"bit missing";
+    tile.innerHTML="<small>"+i.toString(2).padStart(3,"0")+"</small>"+((learned>>i)&1)+" → "+((ref>>i)&1);
+    byId("bits").append(tile);
+  }
+  const stats=[["Learned rule",learned],["New labels",wait===data.steps?0:queries],
+    ["Correct cells",percent(accuracy)],["First error",first<0?"None":first],
+    ["Final accuracy",percent(1-sum(errors.at(-1))/initial.length)]];
+  byId("stats").innerHTML=stats.map(([k,v])=>"<div><small>"+k+"</small><strong>"+v+"</strong></div>").join("");
+  draw("truth",exact,"#18383d");
+  draw("pred",predicted,"#026c63");
+  draw("error",errors,"#dc5829");
+  byId("caption").textContent="Time runs downward from the shared initial state. "+
+    (wait===data.steps?"Only training labels are available.":"The first update with the complete rule is step "+(wait+1)+".");
+  for(const button of byId("map").children)button.setAttribute("aria-pressed",+button.value===ref);
+}
+for(const [id,[,,accuracy]] of Object.entries(data.rules)){
+  rule.add(new Option(id,id));
+  const b=document.createElement("button");
+  b.value=b.textContent=id;
+  b.style.background="hsl(174 48% "+(93-65*accuracy**3)+"%)";
+  b.style.color=accuracy>.87?"white":"#112d31";
+  b.title="Rule "+id+" · "+(accuracy*100).toFixed(2)+"%";
+  b.onclick=()=>{rule.value=id;update();window.scrollTo(0,0)};
+  byId("map").append(b);
+}
+data.initial.forEach((_,i)=>sample.add(new Option(i+1,i)));
+if(data.rules[90])rule.value="90";
+delay.max=data.steps;
+byId("meta").textContent=data.initial[0].length+" cells / "+data.steps+" steps / "+(data.periodic?"periodic":"fixed");
+for(const control of [rule,sample,delay])control.oninput=update;
+update();
+</script>
+</html>

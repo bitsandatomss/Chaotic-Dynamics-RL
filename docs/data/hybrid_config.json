@@ -1,0 +1,45 @@
+{
+  "data": {
+    "length": 64,
+    "train_ics": 1,
+    "val_ics": 1,
+    "test_ics": 16,
+    "train_steps": 8,
+    "test_steps": 64,
+    "p_train": 0.1,
+    "p_test": 0.5,
+    "kind_train": "mixture",
+    "kind_test": "bernoulli",
+    "seed": 0,
+    "boundary": "periodic"
+  },
+  "train": {
+    "epochs": 300,
+    "batch_size": 512,
+    "lr": 0.003,
+    "weight_decay": 0.0001,
+    "hidden": 32,
+    "activation": "relu",
+    "seed": 0,
+    "device": "auto"
+  },
+  "members": 5,
+  "budgets": [
+    0.0,
+    0.05,
+    0.1,
+    0.2,
+    0.4,
+    1.0
+  ],
+  "policies": [
+    "surrogate",
+    "random",
+    "uncertainty",
+    "cell_uncertainty",
+    "hybrid",
+    "exact"
+  ],
+  "split": "test",
+  "cell_tol": 0.05
+}
