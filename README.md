@@ -322,3 +322,7 @@ See [docs/research.md](docs/research.md) for the longer literature review and
 5. **Search/self-reproduction demo**: use the surrogate to propose rules or
    initial conditions, then verify candidates with the exact simulator under a
    fixed oracle budget.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
